@@ -1,0 +1,2 @@
+-keep class com.cugui.app.core.recovery.NativeRecovery { *; }
+-keepclassmembers class com.cugui.app.core.recovery.NativeRecovery { *; }
