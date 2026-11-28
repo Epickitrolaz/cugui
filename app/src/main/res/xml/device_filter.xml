@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 0x6868 (26728) / 0x8686 (34438): Chameleon Ultra & Lite -->
+    <usb-device vendor-id="26728" product-id="34438" />
+    <!-- 0x1915 (6421) / 0x521F (21023): Chameleon in Nordic DFU Bootloader -->
+    <usb-device vendor-id="6421" product-id="21023" />
+    <!-- CDC ACM fallback -->
+    <usb-device class="2" subclass="2" />
+</resources>
