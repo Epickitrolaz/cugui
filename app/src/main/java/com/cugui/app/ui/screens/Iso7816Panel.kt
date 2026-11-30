@@ -137,6 +137,7 @@ fun Iso7816Panel(
         if (busy) return
         scope.launch {
             busy = true
+            emvInfo = null
             publishEntries(emptyList())
             status = "Reading card..."
             val result = catchingNonCancel {
@@ -148,8 +149,16 @@ fun Iso7816Panel(
             }
             result.onFailure { onShowMessage("Read failed: ${it.message}") }
             if (result.isSuccess) {
-                card = result.getOrThrow().card
-                status = "Read complete: ${entries.size} entries"
+                val probe = result.getOrThrow()
+                card = probe.card
+                val hasEmvEntries = probe.entries.any {
+                    it.title.contains("READ RECORD") || it.title.contains("PPSE") || it.title.contains("EMV")
+                }
+                if (hasEmvEntries) {
+                    val parsed = EmvReader.parseEntries(probe.entries)
+                    if (parsed.isUseful()) emvInfo = parsed
+                }
+                status = "Read complete: ${probe.entries.size} entries"
                 onShowMessage("Card read complete")
             }
             busy = false
@@ -169,32 +178,52 @@ fun Iso7816Panel(
                     onStatus = { status = it }
                 )
             }
-            result.onSuccess { info ->
-                emvInfo = info
-                status = if (info.isUseful()) {
-                    "EMV read complete: ${info.brand ?: "card"}${info.pan?.let { " • ${it.take(6)}…${it.takeLast(4)}" } ?: ""}"
-                } else {
-                    "No EMV payment data returned"
-                }
+            val inApp = result.getOrNull()
+            val pan = inApp?.pan
+
+            // The in-app T=CL session drives ISO-DEP I-blocks through the raw 14A
+            // command (2010). On firmware that leaves the RC522 receive interrupt
+            // armed after RATS, the first APDU after activation is silently
+            // dropped, so EmvReader returns an empty/failed-looking result instead
+            // of throwing. A missing PAN therefore means "try the firmware EMV
+            // scan", not "there is nothing to read".
+            if (inApp != null && pan != null) {
+                emvInfo = inApp
+                status = "EMV read complete: ${inApp.brand ?: "card"} • ${pan.take(6)}…${pan.takeLast(4)}"
+                if (appSettings.hapticsEnabled) Haptics.success(context)
+                onShowMessage("Card number read")
+                busy = false
+                return@launch
+            }
+
+            status = "In-app EMV yielded no card number, trying firmware EMV scan..."
+            // Firmware fallback (6005): the whole PPSE -> AID -> GPO -> records
+            // sequence runs inside one device call and is not affected by the
+            // raw-session interrupt bug.
+            val fallback = catchingNonCancel { Iso7816Reader.emvScan(protocol) }
+            fallback.onSuccess { (emvCard, emvEntries) ->
+                card = emvCard
+                publishEntries(entries + emvEntries)
+                val parsed = EmvReader.parseEntries(emvEntries)
+                val best = if (parsed.isUseful() || parsed.pan != null) parsed else inApp
+                best?.let { emvInfo = it }
+                val usable = best?.isUseful() == true || best?.pan != null
+                status = if (usable) "Firmware EMV scan: ${emvEntries.size} APDU exchanges" else "No EMV payment data returned"
                 if (appSettings.hapticsEnabled) {
-                    if (info.isUseful()) Haptics.success(context) else Haptics.error(context)
+                    if (best?.pan != null) Haptics.success(context) else Haptics.error(context)
                 }
-                onShowMessage(if (info.pan != null) "Card number read" else "EMV read finished")
+                onShowMessage(
+                    when {
+                        parsed.pan != null -> "Card number read (firmware scan)"
+                        usable -> "Firmware EMV scan complete"
+                        else -> "No EMV payment data returned"
+                    }
+                )
             }.onFailure { err ->
-                status = "In-app EMV failed, trying firmware EMV scan..."
-                // Firmware fallback (6005) for cards that reject the raw session.
-                val fallback = catchingNonCancel { Iso7816Reader.emvScan(protocol) }
-                fallback.onSuccess { (emvCard, emvEntries) ->
-                    card = emvCard
-                    publishEntries(entries + emvEntries)
-                    val parsed = EmvReader.parseEntries(emvEntries)
-                    if (parsed.isUseful()) emvInfo = parsed
-                    status = "Firmware EMV scan: ${emvEntries.size} APDU exchanges"
-                    onShowMessage(if (parsed.pan != null) "Card number read (firmware scan)" else "Firmware EMV scan complete")
-                }.onFailure {
-                    status = ""
-                    onShowMessage("EMV read failed: ${err.message}")
-                }
+                inApp?.let { emvInfo = it }
+                status = if (inApp?.isUseful() == true) "No card number exposed" else "No EMV payment data returned"
+                val why = err.message ?: result.exceptionOrNull()?.message ?: "no data"
+                onShowMessage("EMV read failed: $why")
             }
             busy = false
         }
