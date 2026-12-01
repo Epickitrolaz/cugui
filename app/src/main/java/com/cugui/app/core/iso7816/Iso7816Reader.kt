@@ -149,8 +149,9 @@ object Iso7816Reader {
         } else {
             // 4. EMV credit/debit card reader (PPSE -> AID -> GPO -> records).
             onStatus("Checking for an EMV payment application...")
+            var emvInfo: EmvReader.EmvCardInfo? = null
             try {
-                EmvReader.read(
+                emvInfo = EmvReader.read(
                     protocol = protocol,
                     onEntry = { e ->
                         entries.add(e)
@@ -170,6 +171,32 @@ object Iso7816Reader {
                 )
                 entries.add(e)
                 onEntry(e)
+            }
+            // The in-app raw ISO-DEP session is deaf on firmware that does not
+            // clear the RC522 RxIRq after RATS, and EmvReader treats that as an
+            // empty result rather than an error. Retry through the firmware EMV
+            // scan (6005), which runs the whole sequence on the device.
+            if (emvInfo == null || emvInfo.pan == null) {
+                onStatus("In-app EMV yielded no card number, trying firmware EMV scan...")
+                try {
+                    val (_, emvEntries) = emvScan(protocol)
+                    for (e in emvEntries) {
+                        entries.add(e)
+                        onEntry(e)
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    val e = Iso7816Entry(
+                        title = "Firmware EMV scan failed",
+                        apduHex = "",
+                        responseHex = "",
+                        sw = null,
+                        dataText = t.message
+                    )
+                    entries.add(e)
+                    onEntry(e)
+                }
             }
         }
 

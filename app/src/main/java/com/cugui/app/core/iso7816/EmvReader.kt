@@ -189,8 +189,14 @@ object EmvReader {
                     if (gpoSw != SW_OK) "Card rejected GPO with SW %04X — records will still be attempted.".format(gpoSw) else null
                 )
                 val gpoFlat = flatten(gpoSplit.first)
-                val aip = find(gpoFlat, 0x82)
-                val afl = find(gpoFlat, 0x94)
+                // GPO comes in two formats: format 1 (tag 80 = AIP || AFL, whose
+                // contents are not TLV-encoded) or format 2 (tag 77 containing
+                // 82 = AIP and 94 = AFL). flatten() only exposes 82/94 for
+                // format 2, so decode format 1 explicitly or its AFL is lost and
+                // the records are never read.
+                val format1 = find(gpoFlat, 0x80)
+                val aip = if (format1 != null) format1.take(2).toByteArray() else find(gpoFlat, 0x82)
+                val afl = if (format1 != null) format1.drop(2).toByteArray() else find(gpoFlat, 0x94)
 
                 val recordData = mutableListOf<ByteArray>()
                 if (afl != null && afl.isNotEmpty()) {
@@ -331,7 +337,7 @@ object EmvReader {
 
     private fun plausibleSw(sw: Int): Boolean =
         sw == 0x9000 || sw in 0x6100..0x61FF || sw in 0x6200..0x63FF ||
-            sw in 0x6A00..0x6FFF || sw in 0x9100..0x91FF
+            sw in 0x6400..0x69FF || sw in 0x6A00..0x6FFF || sw in 0x9100..0x91FF
 
     /**
      * Splits a response into payload + SW. If the trailing bytes are not a

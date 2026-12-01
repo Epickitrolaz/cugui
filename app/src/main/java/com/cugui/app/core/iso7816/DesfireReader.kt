@@ -46,7 +46,9 @@ class Iso14443a4Session(private val protocol: ChameleonProtocol) {
         )
         if (resp.isEmpty()) throw IllegalStateException("No response from the card")
         started = true
-        blockNumber = blockNumber xor 1
+        // Block numbering is advanced inside receive() once the card's reply has
+        // been validated (a chained reply advances it once per I-block, not just
+        // once per APDU).
         return receive(resp, timeoutMs)
     }
 
@@ -82,6 +84,10 @@ class Iso14443a4Session(private val protocol: ChameleonProtocol) {
 
         if ((pcb and 0xC0) == 0x80) throw IllegalStateException("Card replied with R-block NAK")
         if ((pcb and 0xC0) != 0x00) throw IllegalStateException("Unexpected S-block 0x%02X".format(pcb))
+        // ISO14443-4 block numbering is shared across both directions: the next
+        // block number is the received block number toggled. The R(ACK) for a
+        // chained reply must use that new number, not an echo of the received one.
+        blockNumber = (pcb and 0x01) xor 0x01
         out.write(inf)
 
         // ISO14443-4 Table 3: chaining is PCB bit b5 = 0x10 (not 0x20).
@@ -92,7 +98,7 @@ class Iso14443a4Session(private val protocol: ChameleonProtocol) {
         var previousFrame: ByteArray? = firstResp
         while ((pcb and 0x10) != 0) {
             if (blocks++ >= 8) break
-            val rack = byteArrayOf((0xA2 or (pcb and 0x01)).toByte())
+            val rack = byteArrayOf((0xA2 or (blockNumber and 0x01)).toByte())
             val next = try {
                 raw(rack, timeoutMs)
             } catch (ce: CancellationException) {
@@ -124,6 +130,7 @@ class Iso14443a4Session(private val protocol: ChameleonProtocol) {
             }
             if ((pcb and 0xC0) == 0x80) break
             if ((pcb and 0xC0) != 0x00) break
+            blockNumber = (pcb and 0x01) xor 0x01
             out.write(inf)
         }
         return out.toByteArray()

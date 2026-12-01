@@ -1,7 +1,9 @@
 package com.cugui.app
 
 import com.cugui.app.core.model.CardSave
+import com.cugui.app.core.model.Iso7816Entry
 import com.cugui.app.core.model.TagType
+import com.cugui.app.core.iso7816.EmvReader
 import com.cugui.app.core.protocol.ByteUtils
 import com.cugui.app.core.protocol.ChameleonFrameParser
 import com.cugui.app.core.protocol.SlipCodec
@@ -109,5 +111,41 @@ class CoreProtocolTest {
         assertEquals(1, raw[0].toInt() and 0xFF)
         assertEquals(12, raw[1].toInt() and 0xFF)
         assertEquals("3456 (Ver: 1, FC: 12)", ByteUtils.decodeIoProxSummary(raw))
+    }
+
+    @Test
+    fun emvParseEntriesExtractsPanExpiryAndHolder() {
+        // Representative transcript of the firmware EMV scan (6005): each
+        // response already includes the 9000 status word.
+        val entries = listOf(
+            Iso7816Entry(
+                title = "SELECT PPSE",
+                apduHex = "",
+                responseHex = "6F2D840E325041592E5359532E4444463031A51BBF0C1861164F07A0000000031010500B56495341204352454449549000"
+            ),
+            Iso7816Entry(
+                title = "SELECT AID",
+                apduHex = "",
+                responseHex = "6F2B8407A0000000031010A520500B56495341204352454449549F38109F66049F02069F03069F1A0295055A029000"
+            ),
+            Iso7816Entry(
+                title = "GET PROCESSING OPTIONS",
+                apduHex = "",
+                responseHex = "770A820219809404080101009000"
+            ),
+            Iso7816Entry(
+                title = "READ RECORD",
+                apduHex = "",
+                responseHex = "701B5A0841111111111111115F24032512315F20084A4F484E20444F459000"
+            )
+        )
+
+        val info = EmvReader.parseEntries(entries)
+
+        assertEquals("Visa", info.brand)
+        assertEquals("4111111111111111", info.pan)
+        assertEquals("12/25", info.expiry)
+        assertEquals("JOHN DOE", info.holder)
+        assertTrue(info.isUseful())
     }
 }
