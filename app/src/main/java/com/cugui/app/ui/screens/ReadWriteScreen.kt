@@ -22,6 +22,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.cugui.app.core.nfc.PhoneNfcController
 import com.cugui.app.core.model.*
 import com.cugui.app.core.protocol.*
 import com.cugui.app.core.recovery.MifareClassicRecoveryEngine
@@ -56,22 +60,36 @@ fun ReadWriteScreen(
     val appSettings by repository.settings.collectAsState()
 
     val connected = connState as? ConnectionUiState.Connected
-    if (connected == null) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Sensors, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("Connect a Chameleon first", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Connect via Bluetooth or USB OTG on the Device tab to scan, recover keys, dump, or clone RFID tags.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    val context = LocalContext.current
+    val activity = context.findActivity()
+    val phoneNfc = remember { PhoneNfcController(context.applicationContext) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val phoneMode = connected == null
+
+    // Phone reader mode is only active while this screen is resumed and no CU
+    // is connected. A connected Chameleon is always preferred.
+    DisposableEffect(lifecycleOwner, phoneMode, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME ->
+                    if (phoneMode && activity != null) phoneNfc.start(activity) else phoneNfc.stop()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> phoneNfc.stop()
+                else -> Unit
             }
         }
-        return
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (phoneMode && activity != null && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            phoneNfc.start(activity)
+        } else {
+            phoneNfc.stop()
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            phoneNfc.stop()
+        }
     }
 
-    if (connected.device.device == ChameleonDevice.LITE) {
+    if (connected?.device?.device == ChameleonDevice.LITE) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             ElevatedCard(shape = RoundedCornerShape(20.dp)) {
                 Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -98,6 +116,11 @@ fun ReadWriteScreen(
 
     // Stop background work only when the device goes away, never on tab switches.
     Column(modifier = Modifier.fillMaxSize()) {
+        if (phoneMode) {
+            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 10.dp)) {
+                PhoneNfcStatusCard(phoneNfc)
+            }
+        }
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 ReadWriteTab.entries.forEachIndexed { idx, tab ->
@@ -113,37 +136,63 @@ fun ReadWriteScreen(
         }
 
         when (state.activeTab) {
-            ReadWriteTab.READ_HF -> ReadHfTab(
-                connected = connected,
-                dictionaries = dictionaries,
-                repository = repository,
-                state = state,
-                hapticsEnabled = appSettings.hapticsEnabled,
-                onSlotActivated = { slot ->
-                    connectionManager.updateActiveSlotLocal(slot)
-                    connectionManager.updateReaderModeLocal(false)
-                },
-                onShowMessage = onShowMessage
-            )
-            ReadWriteTab.READ_LF -> ReadLfTab(
-                connected = connected,
-                repository = repository,
-                state = state,
-                hapticsEnabled = appSettings.hapticsEnabled,
-                onSlotActivated = { slot ->
-                    connectionManager.updateActiveSlotLocal(slot)
-                    connectionManager.updateReaderModeLocal(false)
-                },
-                onShowMessage = onShowMessage
-            )
-            ReadWriteTab.WRITE -> WriteTagTab(
-                connected = connected,
-                savedCards = savedCards,
-                dictionaries = dictionaries,
-                state = state,
-                hapticsEnabled = appSettings.hapticsEnabled,
-                onShowMessage = onShowMessage
-            )
+            ReadWriteTab.READ_HF -> if (connected != null) {
+                ReadHfTab(
+                    connected = connected,
+                    dictionaries = dictionaries,
+                    repository = repository,
+                    state = state,
+                    hapticsEnabled = appSettings.hapticsEnabled,
+                    onSlotActivated = { slot ->
+                        connectionManager.updateActiveSlotLocal(slot)
+                        connectionManager.updateReaderModeLocal(false)
+                    },
+                    onShowMessage = onShowMessage
+                )
+            } else {
+                PhoneReadHfTab(
+                    controller = phoneNfc,
+                    dictionaries = dictionaries,
+                    repository = repository,
+                    state = state,
+                    hapticsEnabled = appSettings.hapticsEnabled,
+                    onShowMessage = onShowMessage
+                )
+            }
+            ReadWriteTab.READ_LF -> if (connected != null) {
+                ReadLfTab(
+                    connected = connected,
+                    repository = repository,
+                    state = state,
+                    hapticsEnabled = appSettings.hapticsEnabled,
+                    onSlotActivated = { slot ->
+                        connectionManager.updateActiveSlotLocal(slot)
+                        connectionManager.updateReaderModeLocal(false)
+                    },
+                    onShowMessage = onShowMessage
+                )
+            } else {
+                PhoneLfUnsupportedTab()
+            }
+            ReadWriteTab.WRITE -> if (connected != null) {
+                WriteTagTab(
+                    connected = connected,
+                    savedCards = savedCards,
+                    dictionaries = dictionaries,
+                    state = state,
+                    hapticsEnabled = appSettings.hapticsEnabled,
+                    onShowMessage = onShowMessage
+                )
+            } else {
+                PhoneWriteTagTab(
+                    controller = phoneNfc,
+                    savedCards = savedCards,
+                    dictionaries = dictionaries,
+                    state = state,
+                    hapticsEnabled = appSettings.hapticsEnabled,
+                    onShowMessage = onShowMessage
+                )
+            }
         }
     }
 }
@@ -727,7 +776,7 @@ private fun ReadHfTab(
 }
 
 @Composable
-private fun DictionaryChecklist(
+internal fun DictionaryChecklist(
     dictionaries: List<KeyDictionary>,
     selectedIds: Set<String>,
     includeDefaults: Boolean,
@@ -1395,7 +1444,7 @@ private fun WriteTagTab(
 }
 
 @Composable
-private fun SourceCardSummary(card: CardSave, onChange: (() -> Unit)?) {
+internal fun SourceCardSummary(card: CardSave, onChange: (() -> Unit)?) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))) {
         Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {

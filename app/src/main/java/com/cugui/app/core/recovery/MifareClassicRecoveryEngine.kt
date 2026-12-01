@@ -50,7 +50,7 @@ data class MifareRecoveryProgress(
 class MifareClassicRecoveryEngine(
     private val protocol: ChameleonProtocol,
     private val isBle: Boolean
-) {
+) : MifareRecoverySession {
     companion object {
         private const val TAG = "MFRecovery"
         private val VALID_HARDNESTED_SUMS = setOf(
@@ -59,7 +59,7 @@ class MifareClassicRecoveryEngine(
     }
 
     private val _progress = MutableStateFlow(MifareRecoveryProgress())
-    val progress: StateFlow<MifareRecoveryProgress> = _progress.asStateFlow()
+    override val progress: StateFlow<MifareRecoveryProgress> = _progress.asStateFlow()
 
     private val checkMarks = MutableList(80) { KeyCheckMark.NONE }
     private val validKeys = MutableList(80) { ByteArray(0) }
@@ -83,11 +83,11 @@ class MifareClassicRecoveryEngine(
         )
     }
 
-    fun cancelNative() {
+    override fun cancelNative() {
         NativeRecovery.setCancelled(true)
     }
 
-    suspend fun initialize(): MifareRecoveryProgress {
+    override suspend fun initialize(): MifareRecoveryProgress {
         checkMarks.fill(KeyCheckMark.NONE)
         validKeys.fill(ByteArray(0))
         if (!protocol.isReaderDeviceMode()) {
@@ -139,7 +139,7 @@ class MifareClassicRecoveryEngine(
         return caps.contains(ChameleonCommand.MF1_CHECK_KEYS_OF_SECTORS.value).also { batchSupported = it }
     }
 
-    suspend fun checkDictionary(dictionaryKeys: List<ByteArray>, includeDefaults: Boolean = true) {
+    override suspend fun checkDictionary(dictionaryKeys: List<ByteArray>, includeDefaults: Boolean) {
         val keys = buildList {
             if (includeDefaults) addAll(MifareClassicHelper.defaultKeys)
             addAll(dictionaryKeys)
@@ -337,7 +337,7 @@ class MifareClassicRecoveryEngine(
         }
     }
 
-    suspend fun recoverKeys() {
+    override suspend fun recoverKeys() {
         emitUpdate(statusText = "Analyzing card security...", progress = null, isBusy = true, error = null)
         DeviceActivity.heavyOperation = true
         try {
@@ -613,7 +613,7 @@ class MifareClassicRecoveryEngine(
         return sum to count
     }
 
-    suspend fun dumpCard(): List<ByteArray> {
+    override suspend fun dumpCard(): List<ByteArray> {
         val type = _progress.value.type
         val isEv1 = _progress.value.isEv1
         val sectors = type.sectorCount(isEv1)
