@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 import com.cugui.app.core.model.CardData
 import com.cugui.app.core.model.CardSave
 import com.cugui.app.core.model.TagType
-import com.cugui.app.core.recovery.MifareClassicRecoveryEngine
+import com.cugui.app.core.recovery.MifareRecoverySession
 import com.cugui.app.core.write.ClassicWriteMethod
 import com.cugui.app.core.write.WriteResult
 import kotlinx.coroutines.Job
@@ -58,7 +58,7 @@ class ReadWriteStateHolder {
     var noCardFound by mutableStateOf(false)
     var hfScanning by mutableStateOf(false)
     var hfAutoScan by mutableStateOf(false)
-    var recoveryEngine by mutableStateOf<MifareClassicRecoveryEngine?>(null)
+    var recoveryEngine by mutableStateOf<MifareRecoverySession?>(null)
     var activeJob by mutableStateOf<Job?>(null)
     var selectedDictIds by mutableStateOf<Set<String>>(emptySet())
     var includeDefaultKeys by mutableStateOf(true)

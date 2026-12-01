@@ -1,6 +1,7 @@
 package com.cugui.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -9,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cugui.app.core.model.CardSave
@@ -54,10 +56,18 @@ fun MainScreen(
         }
     }
 
-    // Stop long-running read/write work only when the connection actually goes away.
+    // Stop long-running read/write work only when a previously connected CU goes away.
+    var wasConnected by remember { mutableStateOf(connState is ConnectionUiState.Connected) }
     LaunchedEffect(connState) {
-        if (connState !is ConnectionUiState.Connected) {
-            readWriteState.onDisconnected()
+        val isConnected = connState is ConnectionUiState.Connected
+        if (wasConnected && !isConnected) readWriteState.onDisconnected()
+        wasConnected = isConnected
+    }
+
+    val chameleonConnected = connState is ConnectionUiState.Connected
+    LaunchedEffect(chameleonConnected) {
+        if (!chameleonConnected && currentDestination in setOf(MainDestination.SLOTS, MainDestination.TOOLS)) {
+            currentDestination = MainDestination.READ_WRITE
         }
     }
 
@@ -110,15 +120,42 @@ fun MainScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar {
-                MainDestination.entries.forEach { dest ->
+            Column {
+                if (!chameleonConnected) {
+                    Text(
+                        "Phone NFC mode — Slots & Tools need a connected Chameleon",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f))
+                            .padding(vertical = 5.dp, horizontal = 12.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                NavigationBar {
+                    MainDestination.entries.forEach { dest ->
+                    // Slots and Tools are CU-only. Device/Cards/Read-Write work
+                    // without a Chameleon (Read-Write falls back to phone NFC).
+                    val enabled = chameleonConnected ||
+                        dest == MainDestination.DEVICE ||
+                        dest == MainDestination.READ_WRITE ||
+                        dest == MainDestination.CARDS
                     NavigationBarItem(
                         selected = currentDestination == dest,
-                        onClick = { currentDestination = dest },
+                        enabled = enabled,
+                        onClick = {
+                            if (enabled) {
+                                currentDestination = dest
+                            } else {
+                                showMessage("Connect a Chameleon to use ${dest.label}")
+                            }
+                        },
                         icon = { Icon(dest.icon, contentDescription = dest.label) },
-                        label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        alwaysShowLabel = true
-                    )
+                            label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            alwaysShowLabel = true
+                        )
+                    }
                 }
             }
         }
